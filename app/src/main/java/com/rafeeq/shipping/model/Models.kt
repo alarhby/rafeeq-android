@@ -40,17 +40,19 @@ enum class ServiceScope(val apiValue: String, val label: String, val short: Stri
 }
 
 enum class ShipmentStatus(val apiValue: String, val label: String) {
-    PENDING("pending", "تم تسجيل الشحنة"),
+    AWAITING_QUOTES("awaiting_quotes", "بانتظار تسعيرات الشركات"),
+    QUOTE_ACCEPTED("quote_accepted", "تم اعتماد التسعيرة — بانتظار الدفع"),
+    PAID_READY_FOR_PICKUP("paid_ready_for_pickup", "مدفوعة — جاهزة للاستلام"),
     PICKED_UP("picked_up", "تم الاستلام من المرسل"),
     IN_TRANSIT("in_transit", "في الطريق للمنفذ"),
     CUSTOMS("customs", "التخليص الجمركي"),
     OUT_FOR_DELIVERY("out_for_delivery", "جاري التوصيل للمستلم"),
-    DELIVERED("delivered", "تم التسليم وتأكيد الوصول"),
+    DELIVERED("delivered", "تم التسليم وإرفاق صور الإثبات"),
     CANCELLED("cancelled", "ملغاة");
 
     companion object {
         fun fromApi(v: String): ShipmentStatus =
-            entries.find { it.apiValue == v } ?: PENDING
+            entries.find { it.apiValue == v } ?: AWAITING_QUOTES
     }
 }
 
@@ -95,6 +97,31 @@ data class TimelineEvent(
     val isCurrent: Boolean = false
 )
 
+data class ShipmentQuote(
+    val id: String,
+    val shipmentId: String,
+    val trackingCode: String,
+    val companyId: String,
+    val companyName: String,
+    val companyPhone: String,
+    val serviceScope: ServiceScope,
+    val quotedPrice: Double,
+    val appCommission: Double,
+    val totalAmount: Double,
+    val estimatedDeliveryDate: String,
+    val notes: String,
+    val status: String
+)
+
+data class AppNotification(
+    val id: String,
+    val trackingCode: String,
+    val title: String,
+    val message: String,
+    val isRead: Boolean,
+    val createdAt: String
+)
+
 data class Shipment(
     val id: String,
     val trackingCode: String,
@@ -119,10 +146,18 @@ data class Shipment(
     val status: ShipmentStatus,
     val paymentStatus: String,
     val paymentMethod: String,
-    val deliveryPin: String,
     val deliveryConfirmed: Boolean,
+    val senderName: String,
+    val senderPhone: String,
+    val pickupLat: Double,
+    val pickupLng: Double,
+    val pickupAddress: String,
     val receiverName: String,
     val receiverPhone: String,
+    val receiverAddress: String,
+    val estimatedDeliveryDate: String,
+    val shipmentPhotos: List<String>,
+    val deliveryProofPhotos: List<String>,
     val timeline: List<TimelineEvent>
 )
 
@@ -151,6 +186,29 @@ object RafeeqCatalog {
     val yemenCities = listOf(
         "صنعاء", "عدن", "تعز", "المكلا", "إب", "سيئون", "مأرب", "الحديدة", "ذمار", "شبوة"
     )
+    val cityCoords: Map<String, Pair<Double, Double>> = mapOf(
+        "الرياض" to (24.7136 to 46.6753),
+        "جدة" to (21.4858 to 39.1925),
+        "الدمام" to (26.4207 to 50.0888),
+        "مكة المكرمة" to (21.3891 to 39.8579),
+        "المدينة المنورة" to (24.5247 to 39.5692),
+        "خميس مشيط" to (18.3066 to 42.7294),
+        "أبها" to (18.2164 to 42.5053),
+        "نجران" to (17.5656 to 44.2289),
+        "جازان" to (16.8892 to 42.5511),
+        "الخبر" to (26.2172 to 50.1971),
+        "الطائف" to (21.2703 to 40.4158),
+        "صنعاء" to (15.3694 to 44.1910),
+        "عدن" to (12.7855 to 45.0187),
+        "تعز" to (13.5789 to 44.0219),
+        "المكلا" to (14.5425 to 49.1242),
+        "إب" to (13.9667 to 44.1833),
+        "سيئون" to (15.9432 to 48.7873),
+        "مأرب" to (15.4620 to 45.3258),
+        "الحديدة" to (14.7978 to 42.9545),
+        "ذمار" to (14.5426 to 44.4051),
+        "شبوة" to (14.5377 to 46.8319)
+    )
     val categories = listOf(
         "أغراض شخصية وهدايا",
         "عسل ومنتجات يمنية",
@@ -164,38 +222,23 @@ object RafeeqCatalog {
     val paymentMethods = listOf(
         "mada_card" to "بطاقة مدى / فيزا (ضمان رفيق)",
         "saudi_bank" to "تحويل بنكي سعودي (الراجحي / الأهلي)",
-        "kuraimi_yemen" to "بنك الكريمي / النجم (اليمن)",
-        "cod" to "الدفع عند الاستلام (COD)"
+        "kuraimi_yemen" to "بنك الكريمي / النجم (اليمن)"
     )
 
-    fun matchesCompany(
-        company: ShippingCompany,
-        direction: ShippingDirection,
-        originCity: String,
-        destinationCity: String,
-        category: String,
-        weightKg: Double,
-        lengthCm: Int,
-        widthCm: Int,
-        heightCm: Int,
-        fragile: Boolean,
-        scopeFilter: ServiceScope?
-    ): Boolean {
-        if (!company.isActive) return false
-        val dirOk = company.direction == CompanyDirection.BOTH ||
-            (company.direction == CompanyDirection.SA_TO_YE && direction == ShippingDirection.SA_TO_YE) ||
-            (company.direction == CompanyDirection.YE_TO_SA && direction == ShippingDirection.YE_TO_SA)
-        if (!dirOk) return false
-        if (company.originCities.isNotEmpty() && originCity !in company.originCities) return false
-        if (company.destinationCities.isNotEmpty() && destinationCity !in company.destinationCities) return false
-        if (company.acceptedCategories.isNotEmpty() && category !in company.acceptedCategories) return false
+    fun normalizePhone(raw: String): String {
+        val cleaned = raw.replace(Regex("[\\s\\-()]"), "")
+        return if (cleaned.startsWith("00")) "+${cleaned.drop(2)}" else cleaned
+    }
 
-        val volWeight = (lengthCm * widthCm * heightCm).toDouble() / max(1000, company.volumetricDivisor)
-        val chargeable = max(weightKg, volWeight)
-        if (chargeable > company.maxWeightKg) return false
-        if (fragile && !company.supportsFragile) return false
-        if (scopeFilter != null && company.serviceScope != scopeFilter) return false
-        return true
+    fun validateMobilePhone(raw: String, country: String): Pair<Boolean, String> {
+        val c = normalizePhone(raw)
+        val sa = Regex("^(\\+9665\\d{8}|05\\d{8}|5\\d{8})$")
+        val ye = Regex("^(\\+9677[01378]\\d{7}|0?7[01378]\\d{7})$")
+        return when (country) {
+            "SA" -> if (sa.matches(c)) true to c else false to "أدخل رقم جوال سعودي صحيح (05XXXXXXXX أو +9665XXXXXXXX)"
+            "YE" -> if (ye.matches(c)) true to c else false to "أدخل رقم جوال يمني صحيح (77/78/73/71/70XXXXXXX أو +967...)"
+            else -> if (sa.matches(c) || ye.matches(c)) true to c else false to "أدخل رقم جوال سعودي أو يمني صحيح"
+        }
     }
 
     fun calculateQuote(

@@ -32,15 +32,27 @@ class RafeeqViewModel : ViewModel() {
     var isConnected by mutableStateOf(false)
     var isSubmitting by mutableStateOf(false)
     var toastMessage by mutableStateOf<String?>(null)
+
     var deviceId by mutableStateOf("")
+    var accountId by mutableStateOf("")
+    var userEmail by mutableStateOf("")
+    var userPhone by mutableStateOf("")
+
+    val isLoggedIn: Boolean
+        get() = accountId.startsWith("mob_") && userEmail.isNotBlank()
+
+    val activeAccountKey: String
+        get() = accountId.ifBlank { deviceId }
 
     val banners = mutableStateListOf<BannerItem>()
     val companies = mutableStateListOf<ShippingCompany>()
     val shipments = mutableStateListOf<Shipment>()
+    val quotes = mutableStateListOf<ShipmentQuote>()
+    val notifications = mutableStateListOf<AppNotification>()
 
     fun initialize(context: Context) {
+        val prefs = context.getSharedPreferences("rafeeq_prefs", Context.MODE_PRIVATE)
         if (deviceId.isBlank()) {
-            val prefs = context.getSharedPreferences("rafeeq_prefs", Context.MODE_PRIVATE)
             var id = prefs.getString("device_id", null)
             if (id.isNullOrBlank()) {
                 id = UUID.randomUUID().toString().replace("-", "").take(20)
@@ -48,6 +60,106 @@ class RafeeqViewModel : ViewModel() {
             }
             deviceId = id
         }
+        accountId = prefs.getString("account_id", "") ?: ""
+        userEmail = prefs.getString("user_email", "") ?: ""
+        userPhone = prefs.getString("user_phone", "") ?: ""
+        syncAll()
+    }
+
+    fun loginWithEmailAndPhone(
+        context: Context,
+        email: String,
+        phone: String,
+        onDone: (Boolean) -> Unit
+    ) {
+        val cleanEmail = email.trim().lowercase()
+        val (phoneOk, phoneResult) = RafeeqCatalog.validateMobilePhone(phone, "ANY")
+        if (!cleanEmail.contains("@") || cleanEmail.length < 5) {
+            toastMessage = "يرجى إدخال بريد إلكتروني صحيح"
+            onDone(false)
+            return
+        }
+        if (!phoneOk) {
+            toastMessage = phoneResult
+            onDone(false)
+            return
+        }
+
+        viewModelScope.launch {
+            isSubmitting = true
+            try {
+                val (result, errMsg) = withContext(Dispatchers.IO) {
+                    try {
+                        val conn = URL("${RafeeqCatalog.BASE_URL}/api/mobile/login")
+                            .openConnection() as HttpURLConnection
+                        conn.requestMethod = "POST"
+                        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        conn.doOutput = true
+                        conn.connectTimeout = 9000
+                        conn.readTimeout = 9000
+
+                        val payload = JSONObject().apply {
+                            put("email", cleanEmail)
+                            put("phone", phoneResult)
+                        }
+                        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                            it.write(payload.toString())
+                        }
+
+                        val code = conn.responseCode
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        val json = JSONObject(stream?.bufferedReader()?.readText() ?: "{}")
+                        if (code in 200..299) {
+                            Triple(
+                                json.optString("accountId", ""),
+                                json.optString("email", cleanEmail),
+                                json.optString("phone", phoneResult)
+                            ) to null
+                        } else {
+                            null to json.optString("error", "تعذر تسجيل الدخول")
+                        }
+                    } catch (_: Exception) {
+                        null to "تعذر الاتصال بمنصة رفيق — تحقق من الإنترنت"
+                    }
+                }
+
+                if (result != null && result.first.isNotBlank()) {
+                    accountId = result.first
+                    userEmail = result.second
+                    userPhone = result.third
+                    context.getSharedPreferences("rafeeq_prefs", Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("account_id", accountId)
+                        .putString("user_email", userEmail)
+                        .putString("user_phone", userPhone)
+                        .apply()
+                    toastMessage = "تم تسجيل الدخول بنجاح وجلب شحناتك"
+                    fetchMyShipments()
+                    onDone(true)
+                } else {
+                    toastMessage = errMsg ?: "تعذر تسجيل الدخول"
+                    onDone(false)
+                }
+            } finally {
+                isSubmitting = false
+            }
+        }
+    }
+
+    fun logout(context: Context) {
+        accountId = ""
+        userEmail = ""
+        userPhone = ""
+        context.getSharedPreferences("rafeeq_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .remove("account_id")
+            .remove("user_email")
+            .remove("user_phone")
+            .apply()
+        shipments.clear()
+        quotes.clear()
+        notifications.clear()
+        toastMessage = "تم تسجيل الخروج من الحساب"
         syncAll()
     }
 
@@ -157,48 +269,98 @@ class RafeeqViewModel : ViewModel() {
     }
 
     private suspend fun fetchMyShipments() = withContext(Dispatchers.IO) {
-        if (deviceId.isBlank()) return@withContext
+        val key = activeAccountKey
+        if (key.isBlank()) return@withContext
         try {
-            val conn = URL("${RafeeqCatalog.BASE_URL}/api/mobile/shipments?deviceId=$deviceId")
+            val conn = URL("${RafeeqCatalog.BASE_URL}/api/mobile/shipments?accountId=$key")
                 .openConnection() as HttpURLConnection
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
             if (conn.responseCode != 200) return@withContext
 
             val body = conn.inputStream.bufferedReader().readText()
-            val arr = JSONObject(body).optJSONArray("shipments") ?: JSONArray()
-            val list = mutableListOf<Shipment>()
-            for (i in 0 until arr.length()) {
-                list.add(parseShipment(arr.getJSONObject(i)))
+            val root = JSONObject(body)
+
+            val shipArr = root.optJSONArray("shipments") ?: JSONArray()
+            val shipList = mutableListOf<Shipment>()
+            for (i in 0 until shipArr.length()) {
+                shipList.add(parseShipment(shipArr.getJSONObject(i)))
             }
+
+            val quotesArr = root.optJSONArray("quotes") ?: JSONArray()
+            val quoteList = mutableListOf<ShipmentQuote>()
+            for (i in 0 until quotesArr.length()) {
+                val q = quotesArr.getJSONObject(i)
+                quoteList.add(
+                    ShipmentQuote(
+                        id = q.optString("id", ""),
+                        shipmentId = q.optString("shipmentId", ""),
+                        trackingCode = q.optString("trackingCode", ""),
+                        companyId = q.optString("companyId", ""),
+                        companyName = q.optString("companyName", ""),
+                        companyPhone = q.optString("companyPhone", ""),
+                        serviceScope = ServiceScope.fromApi(q.optString("serviceScope", "door_to_door")),
+                        quotedPrice = q.optDouble("quotedPrice", 0.0),
+                        appCommission = q.optDouble("appCommission", 0.0),
+                        totalAmount = q.optDouble("totalAmount", 0.0),
+                        estimatedDeliveryDate = q.optString("estimatedDeliveryDate", ""),
+                        notes = q.optString("notes", ""),
+                        status = q.optString("status", "pending")
+                    )
+                )
+            }
+
+            val notifArr = root.optJSONArray("notifications") ?: JSONArray()
+            val notifList = mutableListOf<AppNotification>()
+            for (i in 0 until notifArr.length()) {
+                val n = notifArr.getJSONObject(i)
+                notifList.add(
+                    AppNotification(
+                        id = n.optString("id", ""),
+                        trackingCode = n.optString("trackingCode", ""),
+                        title = n.optString("title", ""),
+                        message = n.optString("message", ""),
+                        isRead = n.optBoolean("isRead", false),
+                        createdAt = n.optString("createdAt", "")
+                    )
+                )
+            }
+
             withContext(Dispatchers.Main) {
                 shipments.clear()
-                shipments.addAll(list)
+                shipments.addAll(shipList)
+                quotes.clear()
+                quotes.addAll(quoteList)
+                notifications.clear()
+                notifications.addAll(notifList)
             }
         } catch (_: Exception) {
-            // keep existing list
+            // keep existing lists
         }
     }
 
-    fun createShipmentRemote(
+    fun createShipmentRequestRemote(
         direction: ShippingDirection,
         originCity: String,
         destinationCity: String,
-        company: ShippingCompany,
         category: String,
         weightKg: Double,
         lengthCm: Int,
         widthCm: Int,
         heightCm: Int,
         fragile: Boolean,
-        insured: Boolean,
         declaredValue: Double,
         senderName: String,
         senderPhone: String,
+        pickupLat: Double,
+        pickupLng: Double,
+        pickupAddress: String,
         receiverName: String,
         receiverPhone: String,
-        paymentMethodId: String,
-        onCreated: (String) -> Unit
+        receiverAddress: String,
+        shipmentPhotos: List<String>,
+        notes: String,
+        onCreated: (Shipment) -> Unit
     ) {
         viewModelScope.launch {
             isSubmitting = true
@@ -210,12 +372,15 @@ class RafeeqViewModel : ViewModel() {
                         conn.requestMethod = "POST"
                         conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                         conn.doOutput = true
-                        conn.connectTimeout = 10000
-                        conn.readTimeout = 10000
+                        conn.connectTimeout = 15000
+                        conn.readTimeout = 15000
+
+                        val photosArr = JSONArray()
+                        shipmentPhotos.take(3).forEach { photosArr.put(it) }
 
                         val payload = JSONObject().apply {
-                            put("deviceId", deviceId)
-                            put("companyId", company.id)
+                            put("accountId", activeAccountKey)
+                            put("senderEmail", userEmail)
                             put("direction", direction.apiValue)
                             put("originCity", originCity)
                             put("destinationCity", destinationCity)
@@ -226,14 +391,17 @@ class RafeeqViewModel : ViewModel() {
                             put("heightCm", heightCm)
                             put("piecesCount", 1)
                             put("fragile", fragile)
-                            put("insured", insured)
                             put("declaredValue", declaredValue)
-                            put("senderName", senderName.ifBlank { "مرسل من تطبيق رفيق" })
-                            put("senderPhone", senderPhone.ifBlank { "0500000000" })
-                            put("receiverName", receiverName)
-                            put("receiverPhone", receiverPhone)
-                            put("paymentMethod", paymentMethodId)
-                            put("payNow", paymentMethodId != "cod")
+                            put("senderName", senderName.trim())
+                            put("senderPhone", senderPhone.trim())
+                            put("pickupLat", pickupLat)
+                            put("pickupLng", pickupLng)
+                            put("pickupAddress", pickupAddress.trim())
+                            put("receiverName", receiverName.trim())
+                            put("receiverPhone", receiverPhone.trim())
+                            put("receiverAddress", receiverAddress.trim().ifBlank { destinationCity })
+                            put("shipmentPhotos", photosArr)
+                            put("notes", notes.trim())
                         }
 
                         OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
@@ -247,7 +415,7 @@ class RafeeqViewModel : ViewModel() {
                         if (code in 200..299) {
                             parseShipment(json.getJSONObject("shipment")) to null
                         } else {
-                            null to json.optString("error", "تعذر تسجيل الشحنة")
+                            null to json.optString("error", "تعذر إرسال طلب الشحن")
                         }
                     } catch (_: Exception) {
                         null to "تعذر الاتصال بمنصة رفيق — تحقق من الإنترنت"
@@ -256,10 +424,10 @@ class RafeeqViewModel : ViewModel() {
 
                 if (created != null) {
                     shipments.add(0, created)
-                    toastMessage = "تم تسجيل الشحنة ${created.trackingCode} وربطها بلوحة التحكم (OTP: ${created.deliveryPin})"
-                    onCreated(created.trackingCode)
+                    toastMessage = "تم تسجيل طلب الشحن ${created.trackingCode} وإرساله لشركات الشحن للتسعير"
+                    onCreated(created)
                 } else {
-                    toastMessage = errMsg ?: "تعذر تسجيل الشحنة"
+                    toastMessage = errMsg ?: "تعذر تسجيل طلب الشحن"
                 }
             } finally {
                 isSubmitting = false
@@ -267,23 +435,28 @@ class RafeeqViewModel : ViewModel() {
         }
     }
 
-    fun confirmDeliveryRemote(trackingCode: String, pin: String, onDone: (Boolean) -> Unit) {
+    fun acceptQuoteAndPayRemote(
+        trackingCode: String,
+        quoteId: String,
+        paymentMethod: String,
+        onDone: (Boolean) -> Unit
+    ) {
         viewModelScope.launch {
             isSubmitting = true
             try {
-                val (updated, errMsg) = withContext(Dispatchers.IO) {
+                val (ok, errMsg) = withContext(Dispatchers.IO) {
                     try {
-                        val conn = URL("${RafeeqCatalog.BASE_URL}/api/mobile/shipments/${trackingCode.trim().uppercase()}/confirm-delivery")
+                        val conn = URL("${RafeeqCatalog.BASE_URL}/api/mobile/shipments/${trackingCode.trim().uppercase()}/accept-and-pay")
                             .openConnection() as HttpURLConnection
                         conn.requestMethod = "POST"
                         conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                         conn.doOutput = true
-                        conn.connectTimeout = 8000
-                        conn.readTimeout = 8000
+                        conn.connectTimeout = 10000
+                        conn.readTimeout = 10000
 
                         val payload = JSONObject().apply {
-                            put("pin", pin.trim())
-                            put("deviceId", deviceId)
+                            put("quoteId", quoteId)
+                            put("paymentMethod", paymentMethod)
                         }
                         OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
                             it.write(payload.toString())
@@ -293,19 +466,18 @@ class RafeeqViewModel : ViewModel() {
                         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                         val json = JSONObject(stream?.bufferedReader()?.readText() ?: "{}")
                         if (code in 200..299) {
-                            parseShipment(json.getJSONObject("shipment")) to null
+                            true to null
                         } else {
-                            null to json.optString("error", "رمز الاستلام غير صحيح")
+                            false to json.optString("error", "تعذر اعتماد التسعيرة والدفع")
                         }
                     } catch (_: Exception) {
-                        null to "تعذر الاتصال بالخادم لتأكيد الاستلام"
+                        false to "تعذر الاتصال بالخادم لإتمام السداد"
                     }
                 }
 
-                if (updated != null) {
-                    val idx = shipments.indexOfFirst { it.trackingCode.equals(updated.trackingCode, ignoreCase = true) }
-                    if (idx >= 0) shipments[idx] = updated else shipments.add(0, updated)
-                    toastMessage = "تم تأكيد استلام الشحنة ${updated.trackingCode} بنجاح"
+                if (ok) {
+                    toastMessage = "تم اعتماد التسعيرة وسداد التكلفة بضمان رفيق — تم إشعار الشركة للاستلام"
+                    fetchMyShipments()
                     onDone(true)
                 } else {
                     toastMessage = errMsg
@@ -361,7 +533,7 @@ class RafeeqViewModel : ViewModel() {
             destinationCity = json.optString("destinationCity", fallback?.destinationCity ?: ""),
             borderCrossing = json.optString("borderCrossing", fallback?.borderCrossing ?: "منفذ الوديعة"),
             companyName = json.optString("companyName", fallback?.companyName ?: ""),
-            companyPhone = json.optString("companyPhone", fallback?.companyPhone ?: supportPhone),
+            companyPhone = json.optString("companyPhone", fallback?.companyPhone ?: ""),
             serviceScope = ServiceScope.fromApi(json.optString("serviceScope", "door_to_door")),
             category = json.optString("category", fallback?.category ?: ""),
             actualWeightKg = json.optDouble("weightKg", fallback?.actualWeightKg ?: 1.0),
@@ -374,13 +546,21 @@ class RafeeqViewModel : ViewModel() {
             insuranceFee = json.optDouble("insuranceFee", fallback?.insuranceFee ?: 0.0),
             appCommission = json.optDouble("appCommission", fallback?.appCommission ?: 0.0),
             totalAmount = json.optDouble("totalAmount", fallback?.totalAmount ?: 0.0),
-            status = ShipmentStatus.fromApi(json.optString("status", "pending")),
+            status = ShipmentStatus.fromApi(json.optString("status", "awaiting_quotes")),
             paymentStatus = json.optString("paymentStatus", fallback?.paymentStatus ?: "unpaid"),
             paymentMethod = json.optString("paymentMethod", fallback?.paymentMethod ?: ""),
-            deliveryPin = json.optString("deliveryPin", fallback?.deliveryPin ?: ""),
             deliveryConfirmed = json.optBoolean("deliveryConfirmed", false),
+            senderName = json.optString("senderName", fallback?.senderName ?: ""),
+            senderPhone = json.optString("senderPhone", fallback?.senderPhone ?: ""),
+            pickupLat = json.optDouble("pickupLat", fallback?.pickupLat ?: 24.7136),
+            pickupLng = json.optDouble("pickupLng", fallback?.pickupLng ?: 46.6753),
+            pickupAddress = json.optString("pickupAddress", fallback?.pickupAddress ?: ""),
             receiverName = json.optString("receiverName", fallback?.receiverName ?: ""),
             receiverPhone = json.optString("receiverPhone", fallback?.receiverPhone ?: ""),
+            receiverAddress = json.optString("receiverAddress", fallback?.receiverAddress ?: ""),
+            estimatedDeliveryDate = json.optString("estimatedDeliveryDate", fallback?.estimatedDeliveryDate ?: ""),
+            shipmentPhotos = json.optJSONArray("shipmentPhotos").toStringList().ifEmpty { fallback?.shipmentPhotos ?: emptyList() },
+            deliveryProofPhotos = json.optJSONArray("deliveryProofPhotos").toStringList().ifEmpty { fallback?.deliveryProofPhotos ?: emptyList() },
             timeline = events
         )
     }

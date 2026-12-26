@@ -31,23 +31,23 @@ jobs:
 
       - name: Prepare Release APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk rafeeq-v1.1.0.apk
-          ls -lh rafeeq-v1.1.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk rafeeq-v1.2.0.apk
+          ls -lh rafeeq-v1.2.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rafeeq-v1.1.0-apk
-          path: rafeeq-v1.1.0.apk
+          name: rafeeq-v1.2.0-apk
+          path: rafeeq-v1.2.0.apk
 
-      - name: Publish GitHub Release v1.1.0 with Direct APK Download
+      - name: Publish GitHub Release v1.2.0 with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.1.0 >/dev/null 2>&1; then
-            gh release upload v1.1.0 rafeeq-v1.1.0.apk --clobber
+          if gh release view v1.2.0 >/dev/null 2>&1; then
+            gh release upload v1.2.0 rafeeq-v1.2.0.apk --clobber
           else
-            gh release create v1.1.0 rafeeq-v1.1.0.apk \
-              --title "رفيق للشحن v1.1.0 — مربوط بالكامل بلوحة التحكم السحابية" \
-              --notes "نسخة أندرويد نيتف مربوطة بمزامنة ثنائية الاتجاه مع لوحة التحكم السحابية (rafeeq-cargo.cloud.run) مع تنظيف الواجهة من العناصر غير الضرورية."
+            gh release create v1.2.0 rafeeq-v1.2.0.apk \
+              --title "رفيق للشحن v1.2.0 — التسعير التنافسي، الخارطة، الصور، البوليصة، والإشعارات" \
+              --notes "نسخة أندرويد نيتف محدثة بالكامل: تسجيل دخول بالإيميل والجوال، التحقق الصارم من الأرقام السعودية واليمنية، تحديد موقع الاستلام على الخارطة، رفع 1-3 صور للشحنة، بوليصة شحن قابلة للطباعة والمشاركة، استقبال تسعيرات الشركات ومواعيد الإيصال والاعتماد والدفع، صور إثبات التسليم، ونظام الإشعارات الفوري."
           fi

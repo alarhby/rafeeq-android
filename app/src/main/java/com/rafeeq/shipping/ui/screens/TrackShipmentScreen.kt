@@ -1,20 +1,21 @@
 package com.rafeeq.shipping.ui.screens
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,14 +23,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rafeeq.shipping.data.RafeeqViewModel
+import com.rafeeq.shipping.model.RafeeqCatalog
 import com.rafeeq.shipping.model.Shipment
+import com.rafeeq.shipping.model.ShipmentStatus
 import com.rafeeq.shipping.ui.theme.*
 import kotlin.math.roundToInt
 
@@ -48,12 +52,16 @@ fun TrackShipmentScreen(
                 ?: vm.shipments.firstOrNull()
         )
     }
-    var otpInput by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var selectedPayMethod by remember { mutableStateOf(RafeeqCatalog.paymentMethods.first().first) }
 
     val liveShipment = activeShipment?.let { cur ->
         vm.shipments.find { it.trackingCode == cur.trackingCode } ?: cur
     }
+
+    val incomingQuotes = liveShipment?.let { s ->
+        vm.quotes.filter { it.shipmentId == s.id || it.trackingCode == s.trackingCode }
+    } ?: emptyList()
 
     LazyColumn(
         modifier = Modifier
@@ -121,7 +129,7 @@ fun TrackShipmentScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text("ابحث برقم البوليصة لتتبع شحنتك", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                        Text("يمكنك تتبع أي شحنة مسجلة من التطبيق أو من المنصة السحابية مباشرة.", fontSize = 12.sp, color = TextSecondary, textAlign = TextAlign.Center)
+                        Text("يمكنك متابعة تسعيرات شركات الشحن وتتبع الشحنة وصور إثبات التسليم هنا.", fontSize = 12.sp, color = TextSecondary, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -179,12 +187,22 @@ fun TrackShipmentScreen(
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column {
-                                Text("الشركة", fontSize = 11.sp, color = TextMuted)
-                                Text(liveShipment.companyName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text("شركة الشحن", fontSize = 11.sp, color = TextMuted)
+                                Text(
+                                    text = liveShipment.companyName.ifBlank { "بانتظار الاختيار" },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("الوزن المحتسب", fontSize = 11.sp, color = TextMuted)
-                                Text("${liveShipment.chargeableWeightKg} كجم", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text("تاريخ الإيصال المتوقع", fontSize = 11.sp, color = TextMuted)
+                                Text(
+                                    text = liveShipment.estimatedDeliveryDate.ifBlank { "يُحدد بالتسعيرة" },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("الإجمالي", fontSize = 11.sp, color = TextMuted)
@@ -194,6 +212,148 @@ fun TrackShipmentScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = EmeraldPrimary
                                 )
+                            }
+                        }
+
+                        // Print / Share Waybill & WhatsApp Receiver Notice
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val waybill = "📦 بوليصة رفيق للشحن\nرقم التتبع: ${liveShipment.trackingCode}\nالمسار: ${liveShipment.originCity} ⟵ ${liveShipment.destinationCity}\nالشركة: ${liveShipment.companyName.ifBlank { "قيد التسعير" }}\nالحالة: ${liveShipment.status.label}\nرابط التتبع: ${RafeeqCatalog.BASE_URL}"
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, waybill)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "مشاركة / طباعة البوليصة"))
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("بوليصة الشحن", fontSize = 12.sp)
+                            }
+                            if (liveShipment.receiverPhone.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val digits = liveShipment.receiverPhone.filter { it.isDigit() }
+                                        val msg = Uri.encode("مرحباً ${liveShipment.receiverName}، تم تسجيل شحنتك عبر رفيق برقم تتبع ${liveShipment.trackingCode} (${liveShipment.originCity} ⟵ ${liveShipment.destinationCity}).")
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits?text=$msg")))
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("إشعار المستلم واتساب", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Incoming Company Quotes Section (Reverse Auction)
+            if (liveShipment.status == ShipmentStatus.AWAITING_QUOTES || liveShipment.status == ShipmentStatus.QUOTE_ACCEPTED) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = CardWhite,
+                        border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.4f))
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "تسعيرات شركات الشحن (${incomingQuotes.size})",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = EmeraldPrimary
+                            )
+                            if (incomingQuotes.isEmpty()) {
+                                Text(
+                                    text = "تم إرسال طلبك لشركات الشحن المعتمدة. ستظهر هنا عروض الأسعار وتواريخ الإيصال المتوقعة فور وصولها — اضغط زر التحديث بالأعلى.",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary
+                                )
+                            } else {
+                                Text("اختر وسيلة الدفع ثم اعتمد العرض الأنسب:", fontSize = 12.sp, color = TextSecondary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    RafeeqCatalog.paymentMethods.forEach { (id, label) ->
+                                        val selected = selectedPayMethod == id
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { selectedPayMethod = id },
+                                            label = { Text(label.substringBefore(" ("), fontSize = 10.sp) }
+                                        )
+                                    }
+                                }
+
+                                incomingQuotes.forEach { q ->
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = PillInputBg,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(q.companyName, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+                                                    Text("تاريخ الإيصال المتوقع: ${q.estimatedDeliveryDate}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = EmeraldDarkText)
+                                                }
+                                                Column(horizontalAlignment = Alignment.End) {
+                                                    Text("${q.totalAmount.roundToInt()} ر.س", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = EmeraldPrimary)
+                                                    Text("شحن ${q.quotedPrice.roundToInt()} + عمولة ${q.appCommission.roundToInt()}", fontSize = 10.sp, color = TextMuted)
+                                                }
+                                            }
+                                            if (q.notes.isNotBlank()) {
+                                                Text(q.notes, fontSize = 11.sp, color = TextSecondary)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    vm.acceptQuoteAndPayRemote(liveShipment.trackingCode, q.id, selectedPayMethod) {}
+                                                },
+                                                enabled = !vm.isSubmitting,
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("اعتماد التسعيرة والدفع الآن (${q.totalAmount.roundToInt()} ر.س)", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Delivery Proof Photos Section (uploaded by delivery company — no PIN!)
+            if (liveShipment.deliveryConfirmed || liveShipment.deliveryProofPhotos.isNotEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = EmeraldSoft.copy(alpha = 0.45f),
+                        border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.5f))
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.Verified, contentDescription = null, tint = EmeraldDarkText)
+                                Text("تم تسليم الشحنة وتوثيق صور الإثبات", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = EmeraldDarkText)
+                            }
+                            if (liveShipment.deliveryProofPhotos.isNotEmpty()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    liveShipment.deliveryProofPhotos.take(3).forEachIndexed { idx, dataUrl ->
+                                        val bmp = remember(dataUrl) { decodeDataUrlBitmap(dataUrl) }
+                                        if (bmp != null) {
+                                            Image(
+                                                bitmap = bmp.asImageBitmap(),
+                                                contentDescription = "صورة إثبات التسليم ${idx + 1}",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(92.dp).clip(RoundedCornerShape(14.dp))
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -233,7 +393,7 @@ fun TrackShipmentScreen(
                 }
             }
 
-            // Real Carrier Contact Card (replaces dummy courier)
+            // Real Carrier Contact Card
             if (liveShipment.companyPhone.isNotBlank()) {
                 item {
                     Surface(
@@ -268,87 +428,17 @@ fun TrackShipmentScreen(
                     }
                 }
             }
-
-            // Server-Verified OTP Delivery Confirmation Card
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = CardWhite,
-                    border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.35f))
-                ) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("تأكيد وصول البضاعة", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
-                        if (liveShipment.deliveryConfirmed) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(EmeraldSoft)
-                                    .padding(12.dp)
-                            ) {
-                                Icon(Icons.Outlined.Verified, contentDescription = null, tint = EmeraldDarkText)
-                                Text(
-                                    text = "تم تأكيد الاستلام النهائي وتحديث لوحة التحكم بنجاح.",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EmeraldDarkText
-                                )
-                            }
-                        } else {
-                            val pinHint = if (liveShipment.deliveryPin.length == 4) " (رمز بوليصتك: ${liveShipment.deliveryPin})" else ""
-                            Text(
-                                text = "أدخل رمز الاستلام (OTP) لتحرير مستحقات شركة الشحن$pinHint.",
-                                fontSize = 12.sp,
-                                color = TextSecondary
-                            )
-
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                repeat(4) { i ->
-                                    val ch = otpInput.getOrNull(i)?.toString() ?: "•"
-                                    Surface(
-                                        modifier = Modifier.weight(1f).height(56.dp),
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = PillInputBg
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(ch, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
-                                        }
-                                    }
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = otpInput,
-                                onValueChange = { if (it.length <= 4) otpInput = it.filter { c -> c.isDigit() } },
-                                placeholder = { Text("أدخل الرمز المكون من 4 أرقام") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Button(
-                                onClick = {
-                                    vm.confirmDeliveryRemote(liveShipment.trackingCode, otpInput) { ok ->
-                                        if (ok) otpInput = ""
-                                    }
-                                },
-                                enabled = !vm.isSubmitting && otpInput.length == 4,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                modifier = Modifier.fillMaxWidth().height(52.dp)
-                            ) {
-                                Icon(Icons.Outlined.Verified, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("تأكيد استلام البضاعة", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                    }
-                }
-            }
         }
+    }
+}
+
+private fun decodeDataUrlBitmap(dataUrl: String): Bitmap? {
+    return try {
+        val base64Part = dataUrl.substringAfter("base64,", "")
+        if (base64Part.isBlank()) return null
+        val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Exception) {
+        null
     }
 }
