@@ -3,31 +3,55 @@ package com.rafeeq.shipping.model
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-enum class ShippingDirection(val label: String) {
-    SA_TO_YE("السعودية ⟵ اليمن"),
-    YE_TO_SA("اليمن ⟵ السعودية")
+enum class ShippingDirection(val apiValue: String, val label: String) {
+    SA_TO_YE("sa_to_ye", "السعودية ⟵ اليمن"),
+    YE_TO_SA("ye_to_sa", "اليمن ⟵ السعودية");
+
+    companion object {
+        fun fromApi(v: String): ShippingDirection =
+            if (v == "ye_to_sa") YE_TO_SA else SA_TO_YE
+    }
 }
 
 enum class CompanyDirection(val label: String) {
     BOTH("الاتجاهين"),
     SA_TO_YE("السعودية ⟵ اليمن"),
-    YE_TO_SA("اليمن ⟵ السعودية")
+    YE_TO_SA("اليمن ⟵ السعودية");
+
+    companion object {
+        fun fromApi(v: String): CompanyDirection = when (v) {
+            "sa_to_ye" -> SA_TO_YE
+            "ye_to_sa" -> YE_TO_SA
+            else -> BOTH
+        }
+    }
 }
 
-enum class ServiceScope(val label: String, val short: String) {
-    DOOR_TO_DOOR("من الباب إلى الباب", "باب للباب"),
-    BRANCH_TO_BRANCH("من الفرع إلى الفرع", "فرع للفرع"),
-    DOOR_TO_BRANCH("من الباب إلى الفرع", "باب للفرع"),
-    BRANCH_TO_DOOR("من الفرع إلى الباب", "فرع للباب")
+enum class ServiceScope(val apiValue: String, val label: String, val short: String) {
+    DOOR_TO_DOOR("door_to_door", "من الباب إلى الباب", "باب للباب"),
+    BRANCH_TO_BRANCH("branch_to_branch", "من الفرع إلى الفرع", "فرع للفرع"),
+    DOOR_TO_BRANCH("door_to_branch", "من الباب إلى الفرع", "باب للفرع"),
+    BRANCH_TO_DOOR("branch_to_door", "من الفرع إلى الباب", "فرع للباب");
+
+    companion object {
+        fun fromApi(v: String): ServiceScope =
+            entries.find { it.apiValue == v } ?: DOOR_TO_DOOR
+    }
 }
 
-enum class ShipmentStatus(val label: String) {
-    PENDING("تم تسجيل الشحنة"),
-    PICKED_UP("تم الاستلام من المرسل"),
-    IN_TRANSIT("في الطريق للمنفذ"),
-    CUSTOMS("التخليص الجمركي"),
-    ARRIVED("وصلت لوجهة الاستلام"),
-    DELIVERED("تم التسليم وتأكيد الوصول")
+enum class ShipmentStatus(val apiValue: String, val label: String) {
+    PENDING("pending", "تم تسجيل الشحنة"),
+    PICKED_UP("picked_up", "تم الاستلام من المرسل"),
+    IN_TRANSIT("in_transit", "في الطريق للمنفذ"),
+    CUSTOMS("customs", "التخليص الجمركي"),
+    OUT_FOR_DELIVERY("out_for_delivery", "جاري التوصيل للمستلم"),
+    DELIVERED("delivered", "تم التسليم وتأكيد الوصول"),
+    CANCELLED("cancelled", "ملغاة");
+
+    companion object {
+        fun fromApi(v: String): ShipmentStatus =
+            entries.find { it.apiValue == v } ?: PENDING
+    }
 }
 
 data class ShippingCompany(
@@ -61,7 +85,7 @@ data class BannerItem(
     val title: String,
     val subtitle: String,
     val badge: String,
-    val drawableKey: String,
+    val imageUrl: String,
     val isActive: Boolean = true
 )
 
@@ -77,7 +101,9 @@ data class Shipment(
     val direction: ShippingDirection,
     val originCity: String,
     val destinationCity: String,
+    val borderCrossing: String,
     val companyName: String,
+    val companyPhone: String,
     val serviceScope: ServiceScope,
     val category: String,
     val actualWeightKg: Double,
@@ -91,14 +117,12 @@ data class Shipment(
     val appCommission: Double,
     val totalAmount: Double,
     val status: ShipmentStatus,
+    val paymentStatus: String,
     val paymentMethod: String,
     val deliveryPin: String,
     val deliveryConfirmed: Boolean,
     val receiverName: String,
     val receiverPhone: String,
-    val courierName: String,
-    val courierOffice: String,
-    val courierPhone: String,
     val timeline: List<TimelineEvent>
 )
 
@@ -118,17 +142,19 @@ data class InternationalQuote(
 )
 
 object RafeeqCatalog {
+    const val BASE_URL = "https://rafeeq-cargo.cloud.run"
+
     val saudiCities = listOf(
         "الرياض", "جدة", "الدمام", "مكة المكرمة", "المدينة المنورة",
-        "خميس مشيط", "أبها", "نجران", "جازان", "الطائف"
+        "خميس مشيط", "أبها", "نجران", "جازان", "الخبر", "الطائف"
     )
     val yemenCities = listOf(
         "صنعاء", "عدن", "تعز", "المكلا", "إب", "سيئون", "مأرب", "الحديدة", "ذمار", "شبوة"
     )
     val categories = listOf(
-        "إلكترونيات وأجهزة",
         "أغراض شخصية وهدايا",
         "عسل ومنتجات يمنية",
+        "إلكترونيات وأجهزة",
         "ملابس ومنسوجات",
         "قطع غيار سيارات",
         "مستندات وأوراق رسمية",
@@ -136,10 +162,10 @@ object RafeeqCatalog {
         "شحن مبرد ومواد غذائية"
     )
     val paymentMethods = listOf(
-        "بطاقة مدى / فيزا (ضمان رفيق)",
-        "تحويل بنكي سعودي (الراجحي / الأهلي)",
-        "بنك الكريمي / النجم (اليمن)",
-        "الدفع عند الاستلام (COD)"
+        "mada_card" to "بطاقة مدى / فيزا (ضمان رفيق)",
+        "saudi_bank" to "تحويل بنكي سعودي (الراجحي / الأهلي)",
+        "kuraimi_yemen" to "بنك الكريمي / النجم (اليمن)",
+        "cod" to "الدفع عند الاستلام (COD)"
     )
 
     fun matchesCompany(

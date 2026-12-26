@@ -50,9 +50,14 @@ private enum class NavTab(val label: String, val icon: ImageVector) {
 
 @Composable
 private fun RafeeqRootApp(vm: RafeeqViewModel = viewModel()) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var activeTab by remember { mutableStateOf(NavTab.HOME) }
     var trackTargetCode by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        vm.initialize(context)
+    }
 
     LaunchedEffect(vm.toastMessage) {
         val msg = vm.toastMessage

@@ -39,7 +39,7 @@ fun CreateShipmentScreen(
     var originCity by remember { mutableStateOf("الرياض") }
     var destinationCity by remember { mutableStateOf("صنعاء") }
     var category by remember { mutableStateOf(RafeeqCatalog.categories.first()) }
-    var weightText by remember { mutableStateOf("12") }
+    var weightText by remember { mutableStateOf("10") }
     var lengthText by remember { mutableStateOf("40") }
     var widthText by remember { mutableStateOf("30") }
     var heightText by remember { mutableStateOf("25") }
@@ -47,10 +47,12 @@ fun CreateShipmentScreen(
     var fragile by remember { mutableStateOf(false) }
     var insured by remember { mutableStateOf(false) }
     var scopeFilter by remember { mutableStateOf<ServiceScope?>(null) }
-    var receiverName by remember { mutableStateOf("عبدالله القحطاني") }
-    var receiverPhone by remember { mutableStateOf("774128903") }
+    var senderName by remember { mutableStateOf("") }
+    var senderPhone by remember { mutableStateOf("") }
+    var receiverName by remember { mutableStateOf("") }
+    var receiverPhone by remember { mutableStateOf("") }
     var selectedCompanyId by remember { mutableStateOf<String?>(null) }
-    var paymentMethod by remember { mutableStateOf(RafeeqCatalog.paymentMethods.first()) }
+    var paymentMethodId by remember { mutableStateOf(RafeeqCatalog.paymentMethods.first().first) }
 
     val weightKg = weightText.toDoubleOrNull()?.coerceAtLeast(0.5) ?: 1.0
     val lengthCm = lengthText.toIntOrNull()?.coerceAtLeast(1) ?: 30
@@ -98,15 +100,13 @@ fun CreateShipmentScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item { RafeeqTopHeader(notificationCount = 3) }
+        item { RafeeqTopHeader(isSyncing = vm.isSyncing, onRefresh = { vm.syncAll() }) }
 
-        // Apple-style 3-Step Segmented Pill Bar (Stitch _3/screen.png)
+        // Apple-style 3-Step Segmented Pill Bar
         item {
             val steps = listOf(1 to "1. المسار", 2 to "2. الشركة", 3 to "3. الدفع")
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 shape = CircleShape,
                 color = PillInputBg
             ) {
@@ -134,7 +134,6 @@ fun CreateShipmentScreen(
             }
         }
 
-        // Large Apple HIG Title
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(
@@ -149,9 +148,9 @@ fun CreateShipmentScreen(
                 )
                 Text(
                     text = when (step) {
-                        1 -> "حدد مسار الشحن والأبعاد وبيانات المستلم في خطوة واحدة."
+                        1 -> "حدد مسار الشحن والأبعاد وبيانات المرسل والمستلم."
                         2 -> "تظهر فقط شركات الشحن المطابقة لمسارك ونوع البضاعة والوزن."
-                        else -> "راجع تفاصيل الفاتورة العالمية وعمولة رفيق وأكّد الشحنة."
+                        else -> "راجع الفاتورة العالمية وعمولة رفيق وأكّد إرسال الشحنة."
                     },
                     fontSize = 13.sp,
                     color = TextSecondary
@@ -162,15 +161,12 @@ fun CreateShipmentScreen(
         if (step == 1) {
             item {
                 Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     color = CardWhite,
                     border = BorderStroke(1.dp, HairlineBorder)
                 ) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        // Direction Toggle
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ShippingDirection.entries.forEach { dir ->
                                 val selected = direction == dir
@@ -203,7 +199,6 @@ fun CreateShipmentScreen(
                             }
                         }
 
-                        // Origin & Destination Pickers
                         val origins = if (direction == ShippingDirection.SA_TO_YE) RafeeqCatalog.saudiCities else RafeeqCatalog.yemenCities
                         val dests = if (direction == ShippingDirection.SA_TO_YE) RafeeqCatalog.yemenCities else RafeeqCatalog.saudiCities
 
@@ -224,7 +219,6 @@ fun CreateShipmentScreen(
                             )
                         }
 
-                        // Category & Weight
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             PillDropdown(
                                 label = "نوع البضاعة",
@@ -242,20 +236,13 @@ fun CreateShipmentScreen(
                             )
                         }
 
-                        // International Dimensions (L x W x H cm)
-                        Text(
-                            text = "الأبعاد بالسنتيمتر (لحساب الوزن الحجمي العالمي)",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextSecondary
-                        )
+                        Text("الأبعاد بالسنتيمتر (للوزن الحجمي العالمي)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PillTextField("الطول", lengthText, { lengthText = it }, true, Modifier.weight(1f))
                             PillTextField("العرض", widthText, { widthText = it }, true, Modifier.weight(1f))
                             PillTextField("الارتفاع", heightText, { heightText = it }, true, Modifier.weight(1f))
                         }
 
-                        // Fragile Switch
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -265,12 +252,7 @@ fun CreateShipmentScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "شحنة قابلة للكسر / عناية خاصة",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = WarningText
-                            )
+                            Text("شحنة قابلة للكسر / عناية خاصة", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WarningText)
                             Switch(
                                 checked = fragile,
                                 onCheckedChange = { fragile = it },
@@ -278,20 +260,14 @@ fun CreateShipmentScreen(
                             )
                         }
 
-                        // Receiver Info
-                        PillTextField(
-                            label = "اسم المستلم",
-                            value = receiverName,
-                            onValueChange = { receiverName = it },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        PillTextField(
-                            label = "جوال المستلم",
-                            value = receiverPhone,
-                            onValueChange = { receiverPhone = it },
-                            isNumeric = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PillTextField("اسم المرسل", senderName, { senderName = it }, false, Modifier.weight(1f))
+                            PillTextField("جوال المرسل", senderPhone, { senderPhone = it }, true, Modifier.weight(1f))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PillTextField("اسم المستلم", receiverName, { receiverName = it }, false, Modifier.weight(1f))
+                            PillTextField("جوال المستلم", receiverPhone, { receiverPhone = it }, true, Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -301,16 +277,9 @@ fun CreateShipmentScreen(
                     onClick = { step = 2 },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(54.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(54.dp)
                 ) {
-                    Text(
-                        text = "التالي: اختيار شركة الشحن (${matchingCompanies.size} مطابقة)",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("التالي: اختيار شركة الشحن (${matchingCompanies.size} مطابقة)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(8.dp))
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
                 }
@@ -318,7 +287,6 @@ fun CreateShipmentScreen(
         }
 
         if (step == 2) {
-            // Optional Scope Filter Chips
             item {
                 Row(
                     modifier = Modifier
@@ -327,17 +295,9 @@ fun CreateShipmentScreen(
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
-                        selected = scopeFilter == null,
-                        onClick = { scopeFilter = null },
-                        label = { Text("جميع النطاقات", fontSize = 12.sp) }
-                    )
+                    FilterChip(selected = scopeFilter == null, onClick = { scopeFilter = null }, label = { Text("جميع النطاقات", fontSize = 12.sp) })
                     ServiceScope.entries.forEach { sc ->
-                        FilterChip(
-                            selected = scopeFilter == sc,
-                            onClick = { scopeFilter = sc },
-                            label = { Text(sc.short, fontSize = 12.sp) }
-                        )
+                        FilterChip(selected = scopeFilter == sc, onClick = { scopeFilter = sc }, label = { Text(sc.short, fontSize = 12.sp) })
                     }
                 }
             }
@@ -345,28 +305,14 @@ fun CreateShipmentScreen(
             if (matchingCompanies.isEmpty()) {
                 item {
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         shape = RoundedCornerShape(22.dp),
                         color = ErrorSoft,
                         border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.3f))
                     ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "لا توجد شركة شحن مطابقة لهذه المواصفات",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ErrorRed
-                            )
-                            Text(
-                                text = "المسار: $originCity ⟵ $destinationCity • النوع: $category • الوزن: $weightKg كجم. جرّب تغيير المسار أو إزالة تصفية النطاق.",
-                                fontSize = 12.sp,
-                                color = TextSecondary
-                            )
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("لا توجد شركة شحن مطابقة لهذه المواصفات", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ErrorRed)
+                            Text("المسار: $originCity ⟵ $destinationCity • النوع: $category • الوزن: $weightKg كجم.", fontSize = 12.sp, color = TextSecondary)
                         }
                     }
                 }
@@ -388,34 +334,16 @@ fun CreateShipmentScreen(
                             border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) EmeraldPrimary else HairlineBorder)
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
-                                ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(company.name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
-                                        Text(
-                                            "${company.serviceScope.label} • ${company.estimatedDays}",
-                                            fontSize = 12.sp,
-                                            color = TextSecondary
-                                        )
+                                        Text("${company.serviceScope.label} • ${company.estimatedDays}", fontSize = 12.sp, color = TextSecondary)
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            "${cQuote.shippingFee.roundToInt()} ر.س",
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = EmeraldPrimary
-                                        )
-                                        Text(
-                                            "وزن محتسب ${cQuote.chargeableWeightKg} كجم",
-                                            fontSize = 11.sp,
-                                            color = TextMuted
-                                        )
+                                        Text("${cQuote.shippingFee.roundToInt()} ر.س", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = EmeraldPrimary)
+                                        Text("وزن محتسب ${cQuote.chargeableWeightKg} كجم", fontSize = 11.sp, color = TextMuted)
                                     }
                                 }
-
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SmallTag("معامل حجمي ÷${company.volumetricDivisor}")
                                     SmallTag("نوع ×${cQuote.categoryMultiplier}")
@@ -426,13 +354,10 @@ fun CreateShipmentScreen(
                     }
                 }
 
-                // Optional Cargo Insurance
                 if (activeCompany?.supportsInsurance == true) {
                     item {
                         Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                             shape = RoundedCornerShape(20.dp),
                             color = CardWhite,
                             border = BorderStroke(1.dp, HairlineBorder)
@@ -449,11 +374,7 @@ fun CreateShipmentScreen(
                                         Text("تغطية بقيمة $declaredValueText ر.س", fontSize = 11.sp, color = TextSecondary)
                                     }
                                 }
-                                Switch(
-                                    checked = insured,
-                                    onCheckedChange = { insured = it },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPrimary)
-                                )
+                                Switch(checked = insured, onCheckedChange = { insured = it }, colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPrimary))
                             }
                         }
                     }
@@ -465,10 +386,7 @@ fun CreateShipmentScreen(
                         enabled = activeCompany != null,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .height(54.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(54.dp)
                     ) {
                         Text("التالي: مراجعة الفاتورة والدفع", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
@@ -479,27 +397,23 @@ fun CreateShipmentScreen(
         if (step == 3 && activeCompany != null && quote != null) {
             item {
                 Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     color = CardWhite,
                     border = BorderStroke(1.dp, HairlineBorder)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("اختر وسيلة الدفع", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                        RafeeqCatalog.paymentMethods.forEach { method ->
-                            val selected = paymentMethod == method
+                        RafeeqCatalog.paymentMethods.forEach { (id, label) ->
+                            val selected = paymentMethodId == id
                             Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { paymentMethod = method },
+                                modifier = Modifier.fillMaxWidth().clickable { paymentMethodId = id },
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (selected) EmeraldSoft else PillInputBg,
                                 border = if (selected) BorderStroke(1.5.dp, EmeraldPrimary) else null
                             ) {
                                 Text(
-                                    text = method,
+                                    text = label,
                                     fontSize = 13.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) EmeraldDarkText else TextPrimary,
@@ -511,12 +425,9 @@ fun CreateShipmentScreen(
                 }
             }
 
-            // Itemized International Invoice Card
             item {
                 Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     color = EmeraldPrimary
                 ) {
@@ -540,7 +451,12 @@ fun CreateShipmentScreen(
             item {
                 Button(
                     onClick = {
-                        val created = vm.createShipment(
+                        if (receiverName.isBlank() || receiverPhone.isBlank()) {
+                            vm.toastMessage = "يرجى إدخال اسم وجوال المستلم في الخطوة 1"
+                            step = 1
+                            return@Button
+                        }
+                        vm.createShipmentRemote(
                             direction = direction,
                             originCity = originCity,
                             destinationCity = destinationCity,
@@ -553,22 +469,26 @@ fun CreateShipmentScreen(
                             fragile = fragile,
                             insured = insured,
                             declaredValue = declaredValue,
+                            senderName = senderName,
+                            senderPhone = senderPhone,
                             receiverName = receiverName,
                             receiverPhone = receiverPhone,
-                            paymentMethod = paymentMethod
+                            paymentMethodId = paymentMethodId,
+                            onCreated = onShipmentCreated
                         )
-                        onShipmentCreated(created.trackingCode)
                     },
+                    enabled = !vm.isSubmitting,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = TerracottaDeep),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(56.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(56.dp)
                 ) {
-                    Icon(Icons.Outlined.CheckCircle, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("تأكيد وإصدار البوليصة الآن", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    if (vm.isSubmitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("تأكيد وإرسال الشحنة الآن", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    }
                 }
             }
         }
@@ -578,13 +498,7 @@ fun CreateShipmentScreen(
 @Composable
 private fun SmallTag(text: String) {
     Surface(shape = RoundedCornerShape(8.dp), color = PillInputBg) {
-        Text(
-            text = text,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextSecondary,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
+        Text(text, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
     }
 }
 
@@ -636,29 +550,15 @@ private fun PillDropdown(
         Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
         Box {
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = true },
+                modifier = Modifier.fillMaxWidth().clickable { expanded = true },
                 shape = RoundedCornerShape(16.dp),
                 color = PillInputBg
             ) {
-                Text(
-                    text = value,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
-                )
+                Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp))
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { opt ->
-                    DropdownMenuItem(
-                        text = { Text(opt) },
-                        onClick = {
-                            onSelect(opt)
-                            expanded = false
-                        }
-                    )
+                    DropdownMenuItem(text = { Text(opt) }, onClick = { onSelect(opt); expanded = false })
                 }
             }
         }

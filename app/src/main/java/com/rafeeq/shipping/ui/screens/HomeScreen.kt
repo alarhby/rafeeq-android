@@ -1,5 +1,7 @@
 package com.rafeeq.shipping.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -15,15 +17,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.LocalShipping
-import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -31,13 +34,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rafeeq.shipping.R
 import com.rafeeq.shipping.data.RafeeqViewModel
+import com.rafeeq.shipping.model.RafeeqCatalog
 import com.rafeeq.shipping.model.Shipment
-import com.rafeeq.shipping.model.ShipmentStatus
 import com.rafeeq.shipping.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URL
 import kotlin.math.roundToInt
 
 @Composable
-fun RafeeqTopHeader(notificationCount: Int = 3) {
+fun RafeeqTopHeader(isSyncing: Boolean, onRefresh: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -77,41 +83,64 @@ fun RafeeqTopHeader(notificationCount: Int = 3) {
             }
         }
 
-        Box {
-            Surface(
-                shape = CircleShape,
-                color = CardWhite,
-                border = BorderStroke(1.dp, HairlineBorder),
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Notifications,
-                        contentDescription = "الإشعارات",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(22.dp)
+        Surface(
+            shape = CircleShape,
+            color = CardWhite,
+            border = BorderStroke(1.dp, HairlineBorder),
+            modifier = Modifier
+                .size(42.dp)
+                .clickable(enabled = !isSyncing) { onRefresh() }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = EmeraldPrimary
                     )
-                }
-            }
-            if (notificationCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 2.dp, y = (-2).dp)
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(TerracottaDeep),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = notificationCount.toString(),
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "تحديث البيانات",
+                        tint = EmeraldPrimary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RemoteBannerImage(imageUrl: String, fallbackRes: Int, contentDescription: String) {
+    var bitmap by remember(imageUrl) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(imageUrl) {
+        if (imageUrl.startsWith("http")) {
+            bitmap = withContext(Dispatchers.IO) {
+                try {
+                    URL(imageUrl).openStream().use { BitmapFactory.decodeStream(it) }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+    }
+
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    } else {
+        Image(
+            painter = painterResource(id = fallbackRes),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
@@ -123,7 +152,23 @@ fun HomeScreen(
 ) {
     val activeBanners = vm.banners.filter { it.isActive }
     val pagerState = rememberPagerState(pageCount = { maxOf(1, activeBanners.size) })
-    val estimatedQuickPrice = (vm.quickCalcWeight * 13.0).roundToInt()
+
+    val quickCompany = vm.companies.firstOrNull { it.isActive }
+    val quickQuote = quickCompany?.let {
+        RafeeqCatalog.calculateQuote(
+            company = it,
+            weightKg = vm.quickCalcWeight.toDouble(),
+            lengthCm = 35,
+            widthCm = 30,
+            heightCm = 25,
+            category = RafeeqCatalog.categories.first(),
+            fragile = false,
+            insured = false,
+            declaredValue = 0.0,
+            commissionRatePercent = vm.commissionRatePercent,
+            minCommission = vm.minCommission
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -133,44 +178,31 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            RafeeqTopHeader(notificationCount = 3)
+            RafeeqTopHeader(isSyncing = vm.isSyncing, onRefresh = { vm.syncAll() })
         }
 
-        // Apple-style Segmented Role Switcher
-        item {
-            val roles = listOf("مرسل", "شركة شحن", "مندوب")
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                shape = CircleShape,
-                color = PillInputBg
-            ) {
-                Row(modifier = Modifier.padding(4.dp)) {
-                    roles.forEach { role ->
-                        val selected = vm.selectedRole == role
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(if (selected) EmeraldPrimary else Color.Transparent)
-                                .clickable { vm.selectedRole = role }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = role,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) Color.White else TextSecondary
-                            )
-                        }
-                    }
+        // Admin Announcement Banner (only if configured in Control Panel)
+        if (vm.announcement.isNotBlank()) {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = EmeraldSoft.copy(alpha = 0.7f)
+                ) {
+                    Text(
+                        text = vm.announcement,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldDarkText,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
                 }
             }
         }
 
-        // Banners Carousel ("عروض وإعلانات رفيق")
+        // Live Admin-Managed Banners Carousel
         if (activeBanners.isNotEmpty()) {
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -186,8 +218,8 @@ fun HomeScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "محدثة من الإدارة",
-                            fontSize = 12.sp,
+                            text = "محدثة من لوحة التحكم",
+                            fontSize = 11.sp,
                             color = TextMuted
                         )
                     }
@@ -197,7 +229,6 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) { page ->
                         val banner = activeBanners[page]
-                        val imgRes = if (banner.drawableKey == "banner_2") R.drawable.banner_2 else R.drawable.banner_1
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -205,21 +236,17 @@ fun HomeScreen(
                                 .clip(RoundedCornerShape(22.dp))
                                 .clickable { onGoToCreate() }
                         ) {
-                            Image(
-                                painter = painterResource(id = imgRes),
-                                contentDescription = banner.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                            RemoteBannerImage(
+                                imageUrl = banner.imageUrl,
+                                fallbackRes = if (page % 2 == 0) R.drawable.banner_1 else R.drawable.banner_2,
+                                contentDescription = banner.title
                             )
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(
                                         Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                Color(0xCC0B1120)
-                                            )
+                                            colors = listOf(Color.Transparent, Color(0xCC0B1120))
                                         )
                                     )
                             )
@@ -229,17 +256,16 @@ fun HomeScreen(
                                     .padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = TerracottaDeep
-                                ) {
-                                    Text(
-                                        text = banner.badge,
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                    )
+                                if (banner.badge.isNotBlank()) {
+                                    Surface(shape = CircleShape, color = TerracottaDeep) {
+                                        Text(
+                                            text = banner.badge,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
                                 Text(
                                     text = banner.title,
@@ -248,20 +274,21 @@ fun HomeScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     lineHeight = 24.sp
                                 )
-                                Text(
-                                    text = banner.subtitle,
-                                    color = Color(0xFFE2E8F0),
-                                    fontSize = 12.sp
-                                )
+                                if (banner.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = banner.subtitle,
+                                        color = Color(0xFFE2E8F0),
+                                        fontSize = 12.sp,
+                                        maxLines = 2
+                                    )
+                                }
                             }
                         }
                     }
 
                     if (activeBanners.size > 1) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -282,7 +309,7 @@ fun HomeScreen(
             }
         }
 
-        // Two Signature Apple-Style Squircle Action Cards
+        // Two Clean Apple-Style Action Cards
         item {
             Row(
                 modifier = Modifier
@@ -293,7 +320,7 @@ fun HomeScreen(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(142.dp)
+                        .height(140.dp)
                         .clickable { onGoToCreate() },
                     shape = RoundedCornerShape(24.dp),
                     color = EmeraldPrimary
@@ -317,17 +344,8 @@ fun HomeScreen(
                             )
                         }
                         Column {
-                            Text(
-                                text = "شحنة جديدة",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "أرسل بين البلدين",
-                                color = Color(0xFFD1FAE5),
-                                fontSize = 12.sp
-                            )
+                            Text("شحنة جديدة", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("أرسل بين البلدين", color = Color(0xFFD1FAE5), fontSize = 12.sp)
                         }
                     }
                 }
@@ -335,7 +353,7 @@ fun HomeScreen(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(142.dp)
+                        .height(140.dp)
                         .clickable { onGoToTrack(null) },
                     shape = RoundedCornerShape(24.dp),
                     color = CardWhite,
@@ -360,24 +378,15 @@ fun HomeScreen(
                             )
                         }
                         Column {
-                            Text(
-                                text = "تتبع شحنة",
-                                color = TextPrimary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "الوديعة والوصول",
-                                color = TextSecondary,
-                                fontSize = 12.sp
-                            )
+                            Text("تتبع شحنة", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("الوديعة والوصول", color = TextSecondary, fontSize = 12.sp)
                         }
                     }
                 }
             }
         }
 
-        // Quick Calculator Card ("حاسبة سريعة")
+        // Live Quick Calculator connected to synced company pricing
         item {
             Surface(
                 modifier = Modifier
@@ -393,24 +402,16 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Text("حاسبة سريعة", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                         Text(
-                            text = "حاسبة سريعة",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "الرياض ⟵ صنعاء",
+                            text = "${vm.companies.size} شركات معتمدة",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = EmeraldPrimary
                         )
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = PillInputBg
-                    ) {
+                    Surface(shape = RoundedCornerShape(18.dp), color = PillInputBg) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -433,12 +434,7 @@ fun HomeScreen(
                                         Text("-", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                                     }
                                 }
-                                Text(
-                                    text = "${vm.quickCalcWeight} كجم",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
-                                )
+                                Text("${vm.quickCalcWeight} كجم", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                                 Surface(
                                     shape = CircleShape,
                                     color = CardWhite,
@@ -453,9 +449,9 @@ fun HomeScreen(
                             }
 
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("التقدير العالمي", fontSize = 11.sp, color = TextMuted)
+                                Text("التقدير الشامل", fontSize = 11.sp, color = TextMuted)
                                 Text(
-                                    text = "$estimatedQuickPrice ر.س",
+                                    text = if (quickQuote != null) "${quickQuote.totalAmount.roundToInt()} ر.س" else "—",
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = EmeraldPrimary
@@ -467,7 +463,7 @@ fun HomeScreen(
             }
         }
 
-        // Active Shipments Header
+        // Synced Active Shipments
         item {
             Row(
                 modifier = Modifier
@@ -476,28 +472,49 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "شحناتك النشطة",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
-                Text(
-                    text = "عرض الكل",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = EmeraldPrimary,
-                    modifier = Modifier.clickable { onGoToTrack(null) }
-                )
+                Text("شحناتك النشطة (${vm.shipments.size})", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                if (vm.shipments.isNotEmpty()) {
+                    Text(
+                        text = "عرض الكل",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EmeraldPrimary,
+                        modifier = Modifier.clickable { onGoToTrack(null) }
+                    )
+                }
             }
         }
 
-        items(vm.shipments, key = { it.id }) { shipment ->
-            ShipmentSummaryCard(
-                shipment = shipment,
-                modifier = Modifier.padding(horizontal = 16.dp),
-                onClick = { onGoToTrack(shipment.trackingCode) }
-            )
+        if (vm.shipments.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, HairlineBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("لا توجد شحنات مسجلة بعد", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(
+                            text = "سجّل أول شحنة الآن وستتزامن تلقائياً مع لوحة التحكم السحابية.",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        } else {
+            items(vm.shipments, key = { it.id }) { shipment ->
+                ShipmentSummaryCard(
+                    shipment = shipment,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    onClick = { onGoToTrack(shipment.trackingCode) }
+                )
+            }
         }
     }
 }
@@ -522,12 +539,7 @@ fun ShipmentSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = shipment.trackingCode,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = EmeraldPrimary
-                )
+                Text(shipment.trackingCode, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = EmeraldPrimary)
                 Surface(
                     shape = CircleShape,
                     color = if (shipment.deliveryConfirmed) EmeraldSoft else WarningBg
@@ -542,56 +554,28 @@ fun ShipmentSummaryCard(
                 }
             }
 
-            // Route Progress Line (Stitch signature: Riyadh ●────● Sana'a)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = shipment.originCity,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
+                Text(shipment.originCity, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                 Canvas(modifier = Modifier.weight(1f).height(14.dp)) {
                     val y = size.height / 2f
-                    drawLine(
-                        color = Color(0xFFA7F3D0),
-                        start = Offset(10f, y),
-                        end = Offset(size.width - 10f, y),
-                        strokeWidth = 6f
-                    )
-                    drawCircle(color = EmeraldPrimary, radius = 9f, center = Offset(size.width - 10f, y))
+                    drawLine(Color(0xFFA7F3D0), Offset(10f, y), Offset(size.width - 10f, y), 6f)
+                    drawCircle(EmeraldPrimary, 9f, Offset(size.width - 10f, y))
                     drawCircle(
-                        color = if (shipment.deliveryConfirmed) EmeraldPrimary else TerracottaDeep,
-                        radius = 9f,
-                        center = Offset(10f, y)
+                        if (shipment.deliveryConfirmed) EmeraldPrimary else TerracottaDeep,
+                        9f,
+                        Offset(10f, y)
                     )
                 }
-                Text(
-                    text = shipment.destinationCity,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
+                Text(shipment.destinationCity, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "${shipment.companyName} • ${shipment.serviceScope.short}",
-                    fontSize = 12.sp,
-                    color = TextSecondary
-                )
-                Text(
-                    text = "${shipment.chargeableWeightKg} كجم",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextMuted
-                )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${shipment.companyName} • ${shipment.serviceScope.short}", fontSize = 12.sp, color = TextSecondary)
+                Text("${shipment.chargeableWeightKg} كجم", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextMuted)
             }
         }
     }

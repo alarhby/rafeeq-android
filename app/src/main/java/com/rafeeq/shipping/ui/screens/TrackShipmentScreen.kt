@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.rafeeq.shipping.data.RafeeqViewModel
 import com.rafeeq.shipping.model.Shipment
 import com.rafeeq.shipping.ui.theme.*
+import kotlin.math.roundToInt
 
 @Composable
 fun TrackShipmentScreen(
@@ -39,7 +40,7 @@ fun TrackShipmentScreen(
 ) {
     val context = LocalContext.current
     var searchCode by remember(initialCode) {
-        mutableStateOf(initialCode ?: vm.shipments.firstOrNull()?.trackingCode ?: "RFQ-84920")
+        mutableStateOf(initialCode ?: vm.shipments.firstOrNull()?.trackingCode ?: "")
     }
     var activeShipment by remember(initialCode, vm.shipments.size) {
         mutableStateOf<Shipment?>(
@@ -50,7 +51,6 @@ fun TrackShipmentScreen(
     var otpInput by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
 
-    // Keep synced when shipment state changes (e.g., confirmed)
     val liveShipment = activeShipment?.let { cur ->
         vm.shipments.find { it.trackingCode == cur.trackingCode } ?: cur
     }
@@ -62,9 +62,8 @@ fun TrackShipmentScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item { RafeeqTopHeader(notificationCount = 3) }
+        item { RafeeqTopHeader(isSyncing = vm.isSyncing, onRefresh = { vm.syncAll() }) }
 
-        // Pill Search Bar (Stitch _4/screen.png)
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("رقم تتبع الشحنة", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
@@ -72,9 +71,10 @@ fun TrackShipmentScreen(
                     value = searchCode,
                     onValueChange = { searchCode = it },
                     singleLine = true,
-                    placeholder = { Text("مثال: RFQ-84920") },
+                    placeholder = { Text("أدخل رقم البوليصة (مثال: RFQ-SY-...)") },
                     trailingIcon = {
                         IconButton(onClick = {
+                            if (searchCode.isBlank()) return@IconButton
                             searching = true
                             vm.lookupRemoteTracking(searchCode) { found ->
                                 activeShipment = found
@@ -107,13 +107,30 @@ fun TrackShipmentScreen(
             }
         }
 
-        if (liveShipment != null) {
-            // Shipment Summary Card
+        if (liveShipment == null && !searching) {
             item {
                 Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, HairlineBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("ابحث برقم البوليصة لتتبع شحنتك", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text("يمكنك تتبع أي شحنة مسجلة من التطبيق أو من المنصة السحابية مباشرة.", fontSize = 12.sp, color = TextSecondary, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+
+        if (liveShipment != null) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     color = CardWhite,
                     border = BorderStroke(1.dp, HairlineBorder)
@@ -170,41 +187,45 @@ fun TrackShipmentScreen(
                                 Text("${liveShipment.chargeableWeightKg} كجم", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("المحجوز", fontSize = 11.sp, color = TextMuted)
-                                Text("${liveShipment.totalAmount} ر.س", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = EmeraldPrimary)
+                                Text("الإجمالي", fontSize = 11.sp, color = TextMuted)
+                                Text(
+                                    text = if (liveShipment.totalAmount > 0) "${liveShipment.totalAmount.roundToInt()} ر.س" else "—",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = EmeraldPrimary
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Timeline Card ("مسار الشحنة")
-            item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder)
-                ) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("مسار الشحنة", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                        liveShipment.timeline.forEach { ev ->
-                            Row(
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 5.dp)
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(if (ev.isCurrent) TerracottaDeep else EmeraldPrimary)
-                                )
-                                Column {
-                                    Text(ev.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                    Text(ev.subtitle, fontSize = 12.sp, color = TextSecondary)
+            // Timeline Card
+            if (liveShipment.timeline.isNotEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = CardWhite,
+                        border = BorderStroke(1.dp, HairlineBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("مسار الشحنة", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            liveShipment.timeline.forEach { ev ->
+                                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 5.dp)
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(if (ev.isCurrent) TerracottaDeep else EmeraldPrimary)
+                                    )
+                                    Column {
+                                        Text(ev.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                        if (ev.subtitle.isNotBlank()) {
+                                            Text(ev.subtitle, fontSize = 12.sp, color = TextSecondary)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -212,68 +233,46 @@ fun TrackShipmentScreen(
                 }
             }
 
-            // Delivery Courier Card (Stitch _4/screen.png)
-            item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    color = CardWhite,
-                    border = BorderStroke(1.dp, HairlineBorder)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+            // Real Carrier Contact Card (replaces dummy courier)
+            if (liveShipment.companyPhone.isNotBlank()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        color = CardWhite,
+                        border = BorderStroke(1.dp, HairlineBorder)
                     ) {
                         Row(
+                            modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Box(
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(liveShipment.companyName, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text("${liveShipment.borderCrossing} • ${liveShipment.companyPhone}", fontSize = 12.sp, color = TextSecondary)
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = PillInputBg,
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(EmeraldPrimary),
-                                contentAlignment = Alignment.Center
+                                    .size(42.dp)
+                                    .clickable {
+                                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${liveShipment.companyPhone}")))
+                                    }
                             ) {
-                                Text(
-                                    text = liveShipment.courierName.take(1),
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Column {
-                                Text(liveShipment.courierName, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                Text(liveShipment.courierOffice, fontSize = 12.sp, color = TextSecondary)
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = PillInputBg,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clickable {
-                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${liveShipment.courierPhone}"))
-                                    context.startActivity(intent)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Call, contentDescription = "اتصال بالشركة", tint = EmeraldPrimary)
                                 }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.Call, contentDescription = "اتصال", tint = EmeraldPrimary)
                             }
                         }
                     }
                 }
             }
 
-            // OTP Delivery Confirmation Card ("تأكيد وصول البضاعة")
+            // Server-Verified OTP Delivery Confirmation Card
             item {
                 Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     color = CardWhite,
                     border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.35f))
@@ -292,24 +291,21 @@ fun TrackShipmentScreen(
                             ) {
                                 Icon(Icons.Outlined.Verified, contentDescription = null, tint = EmeraldDarkText)
                                 Text(
-                                    text = "تم تأكيد الاستلام النهائي وتحرير المستحقات لشركة الشحن بنجاح.",
+                                    text = "تم تأكيد الاستلام النهائي وتحديث لوحة التحكم بنجاح.",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = EmeraldDarkText
                                 )
                             }
                         } else {
+                            val pinHint = if (liveShipment.deliveryPin.length == 4) " (رمز بوليصتك: ${liveShipment.deliveryPin})" else ""
                             Text(
-                                text = "أدخل رمز الاستلام (OTP) لتحرير مستحقات شركة الشحن (رمز التجربة: ${liveShipment.deliveryPin}).",
+                                text = "أدخل رمز الاستلام (OTP) لتحرير مستحقات شركة الشحن$pinHint.",
                                 fontSize = 12.sp,
                                 color = TextSecondary
                             )
 
-                            // 4-Box Apple-style OTP display + input
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 repeat(4) { i ->
                                     val ch = otpInput.getOrNull(i)?.toString() ?: "•"
                                     Surface(
@@ -318,13 +314,7 @@ fun TrackShipmentScreen(
                                         color = PillInputBg
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = ch,
-                                                fontSize = 20.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = TextPrimary,
-                                                textAlign = TextAlign.Center
-                                            )
+                                            Text(ch, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
                                         }
                                     }
                                 }
@@ -342,10 +332,11 @@ fun TrackShipmentScreen(
 
                             Button(
                                 onClick = {
-                                    if (vm.confirmDelivery(liveShipment.trackingCode, otpInput)) {
-                                        otpInput = ""
+                                    vm.confirmDeliveryRemote(liveShipment.trackingCode, otpInput) { ok ->
+                                        if (ok) otpInput = ""
                                     }
                                 },
+                                enabled = !vm.isSubmitting && otpInput.length == 4,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                 modifier = Modifier.fillMaxWidth().height(52.dp)
